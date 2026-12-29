@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+samples/
+*_edited.pdf
+*_fontmismatch.pdf
+dist/
+build/
+# Keep local PDFs out of the repository.
+*.pdf
+.DS_Store

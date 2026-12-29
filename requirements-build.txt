@@ -1,0 +1,3 @@
+pyinstaller>=6.16
+pyobjc-framework-Cocoa>=11
+pyobjc-framework-WebKit>=11

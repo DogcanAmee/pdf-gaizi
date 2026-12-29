@@ -1,0 +1,1815 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF改字</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8;
+    --accent: #2457c5; --accent-soft: rgba(36, 87, 197, .14);
+    --edited: #1f8a4c; --edited-soft: rgba(31, 138, 76, .16);
+    --bad: #c62828; --bad-soft: rgba(198, 40, 40, .12); --ok: #1f8a4c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+         color: var(--ink); background: var(--bg); height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #docinfo { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  input[type=text] { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
+           background: var(--panel); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .muted { color: var(--muted); }
+  main { flex: 1; display: flex; min-height: 0; }
+  main[inert] { opacity: .6; cursor: progress; transition: opacity .2s .3s; }   /* saving: no typing now */
+  #left { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; }
+  button { white-space: nowrap; }
+  #zoomBox { display: inline-flex; gap: 4px; }
+  #zoomLabel { min-width: 62px; }
+  #viewport { flex: 1; overflow: auto; padding: 0 16px 16px; }
+  #stage { position: relative; display: inline-block; box-shadow: 0 1px 4px rgba(0,0,0,.15); background: #fff; }
+  #stage img { display: block; }
+  .run { position: absolute; border: 1px solid transparent; border-radius: 2px; cursor: pointer; }
+  .run:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .run.edited { border-color: var(--edited); background: var(--edited-soft); }
+  .run.selected { border: 2px solid var(--accent); background: var(--accent-soft); }
+  #right { width: clamp(320px, 36vw, 380px); flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--line);
+           overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 4px; color: var(--muted); }
+  #orig { font-size: 16px; padding: 6px 8px; background: var(--bg); border-radius: 6px; min-height: 34px; white-space: pre-wrap; }
+  #newtext { width: 100%; font-size: 16px; }
+  #pieces { display: flex; flex-wrap: wrap; gap: 6px; }
+  .piece { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .piece .t { font-size: 16px; }
+  .piece .f { font-size: 11px; color: var(--muted); }
+  .piece.bad { border-color: var(--bad); background: var(--bad-soft); }
+  .miss { color: var(--bad); font-weight: 600; }
+  #bar { position: relative; height: 14px; background: var(--bg); border-radius: 7px; overflow: hidden; }
+  #bar .fill { position: absolute; inset: 0 auto 0 0; background: var(--ok); }
+  #bar.bad .fill { background: var(--bad); }
+  #bar .mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  #barlabel.bad { color: var(--bad); font-weight: 600; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #previews { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #previews figure { margin: 0; }
+  #previews img { width: 100%; border: 1px solid var(--line); }
+  #previews figcaption { font-size: 12px; color: var(--muted); }
+  #result { padding: 8px; border-radius: 6px; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+  #result.ok { background: var(--edited-soft); }
+  #result.bad { background: var(--bad-soft); }
+  #msg { color: var(--bad); font-size: 13px; min-height: 1em; }
+  [hidden] { display: none !important; }
+  #banner { background: var(--bad); color: #fff; padding: 10px 16px; font-weight: 600; }
+  #banner a { color: #fff; }
+  #banner button { margin-left: 8px; }
+  #version { margin-left: auto; font-size: 11px; color: var(--muted); }
+  #tabs { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  #tabs .tabgroup { display: flex; flex-wrap: wrap; gap: 4px; }
+  #tabs button { border-radius: 6px 6px 0 0; white-space: nowrap; padding: 6px 9px; }
+  #tabs .main button { font-size: 15px; font-weight: 600; padding: 7px 18px; }
+  #tabs .minor button { font-size: 12px; padding: 3px 9px; }
+  #tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .item { position: absolute; border: 1px dashed #7b3fc4; background: rgba(123, 63, 196, .08); border-radius: 2px; cursor: pointer; }
+  .item.selected { border: 2px solid #7b3fc4; }
+  .field { position: absolute; border: 1px solid #d17a00; background: rgba(209, 122, 0, .10); cursor: pointer; }
+  .field.selected { border: 2px solid #d17a00; }
+  #marker { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none;
+            border: 2px solid var(--accent); border-radius: 50%; }
+  #ghost { position: absolute; border: 1px dashed var(--accent); background: var(--accent-soft); pointer-events: none; }
+  #stage.placing { cursor: crosshair; }
+  #stage.placing .run { pointer-events: none; }
+  .pane:not(#pane-replace) > * + * { margin-top: 10px; }
+  .hint { font-size: 12px; color: var(--muted); }
+  input[type=number] { font: inherit; width: 80px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  #sigpad { border: 1px solid var(--line); border-radius: 6px; background: #fff; touch-action: none; width: 100%; height: 140px; }
+  #sigimg { max-width: 100%; max-height: 80px; border: 1px dashed var(--line); background:
+            repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+  .frow { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .frow.selected { border-color: #d17a00; }
+  .frow input[type=text], .frow select { width: 100%; font: inherit; padding: 6px 8px; }
+  .warn { color: var(--bad); font-size: 12px; }
+  #thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .thumb { border: 2px solid transparent; border-radius: 6px; padding: 4px; cursor: pointer; text-align: center;
+           background: var(--bg); user-select: none; }
+  .thumb img { max-width: 100%; max-height: 120px; display: block; margin: 0 auto; box-shadow: 0 1px 3px rgba(0,0,0,.2); background: #fff; }
+  .thumb .cap { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.3; word-break: break-all; }
+  .thumb.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .thumb.cur .cap { color: var(--ink); font-weight: 600; }
+  .thumb.over { border-color: var(--edited); border-style: dashed; }
+  .thumb .dot { color: var(--edited); }
+  #rotBadge { font-size: 12px; color: #b35c00; }
+  #pane-pages input[type=text] { width: 100%; }
+  #pane-find input[type=text] { width: 100%; font-size: 16px; }
+  .hit { position: absolute; border: 1px solid #d17a00; background: rgba(255, 196, 0, .30); border-radius: 2px; cursor: pointer; }
+  .hit.bad { border-color: var(--bad); background: var(--bad-soft); }
+  .hit.sel { border: 2px solid var(--accent); }
+  #hitList { display: flex; flex-direction: column; gap: 4px; max-height: 44vh; overflow: auto; }
+  .hrow { flex-shrink: 0; display: flex; gap: 6px; align-items: flex-start; padding: 6px; border: 1px solid var(--line);
+          border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .hrow.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .hrow .pg { color: var(--muted); white-space: nowrap; }
+  .hrow .ctx { flex: 1; word-break: break-all; }
+  .hrow del { color: var(--bad); }
+  .hrow ins { color: var(--edited); text-decoration: none; font-weight: 600; }
+  .hrow .why { display: block; color: var(--bad); font-size: 12px; }
+  #existsDlg { border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 520px; }
+  #existsDlg::backdrop { background: rgba(0, 0, 0, .25); }
+  #existsList { margin: 6px 0 12px; padding-left: 20px; word-break: break-all; }
+  #existsDlg .row { justify-content: flex-end; }
+  #leaveDlg { border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 440px; }
+  #leaveDlg::backdrop { background: rgba(0, 0, 0, .25); }
+  #leaveDlg .row { justify-content: flex-end; margin-top: 16px; }
+  #leaveText { font-weight: 600; overflow-wrap: anywhere; }
+
+  #home { flex: 1; overflow: auto; padding: 40px 24px; }
+  #homeBox { max-width: 620px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+  #homeMsg { overflow-wrap: anywhere; text-align: center; }
+  #homeMsg:empty { display: none; }
+  #dropArea { text-align: center; padding: 40px 20px; background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; }
+  #homeOpen { font-size: 17px; padding: 10px 40px; }
+  #dropArea p { margin: 12px 0 0; }
+  #draftList, #recentList { display: flex; flex-direction: column; gap: 8px; }
+  .draft { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 14px; background: var(--panel);
+           border: 1px solid var(--line); border-radius: 8px; }
+  .draft .info { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  .draft .name, .recent .name { display: block; font-weight: 600; }
+  .recent { text-align: left; white-space: normal; overflow-wrap: anywhere; padding: 8px 14px; }
+  .info .sub, .recent .sub { display: block; font-size: 12px; color: var(--muted); }
+  #draftBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px;
+              background: var(--accent-soft); }
+  #draftWarn { padding: 6px 16px; background: var(--bad-soft); color: var(--bad); font-weight: 600; }
+
+  button, input, select { color: var(--ink); }
+  button.primary, #tabs button.on { color: #fff; }
+  input, select { background-color: var(--panel); }
+  dialog { background: var(--panel); color: var(--ink); }
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: light dark;
+      --bg: #1c1c1e; --panel: #27272a; --ink: #ececee; --muted: #a9a9b0; --line: #48484e;
+      --accent: #3566cc; --accent-soft: rgba(90, 140, 240, .24);
+      --edited: #5ad08c; --edited-soft: rgba(90, 208, 140, .18);
+      --bad: #ff7b74; --bad-soft: rgba(255, 123, 116, .16); --ok: #5ad08c;
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline-color: #8ab0ff; }
+    #banner { background: #a8241c; }
+    #rotBadge { color: #f0a050; }
+    #formBtn[style*="--bad"] { color: #1c1c1e; }
+  }
+</style>
+</head>
+<body>
+<div id="banner" hidden>
+  <span id="bannerText"></span>
+  <a href="https://apps.apple.com/cn/app/microsoft-word/id462054704" target="_blank" rel="noopener">在 App Store 打开 Microsoft Word</a>
+  <button id="rescanBtn">我装好了，重新检测</button>
+</div>
+<div id="home" hidden>
+  <div id="homeBox">
+    <div id="homeMsg" class="warn" role="status"></div>
+    <section id="homeDrafts" hidden><h2>继续上次的修改</h2><div id="draftList"></div></section>
+    <section id="dropArea">
+      <button id="homeOpen" class="primary">打开 PDF</button>
+      <p>也可以把 PDF 拖到这里</p>
+      <p class="muted">原件不会被改动，改好的另存成旁边的新文件</p>
+    </section>
+    <section id="homeRecents" hidden><h2>最近打开</h2><div id="recentList"></div></section>
+  </div>
+</div>
+<header hidden>
+  <button id="homeBtn">首页</button>
+  <button id="pickBtn">打开…</button>
+  <button id="freshBtn" title="丢掉还没保存的修改，从原件重新开始" disabled>从头开始</button>
+  <span id="docinfo" class="muted"></span>
+</header>
+<div id="draftBar" hidden>
+  <span id="draftBarText"></span>
+  <button id="draftBarResume" class="primary">接着改</button>
+  <button id="draftBarDiscard">不要了</button>
+</div>
+<div id="draftWarn" hidden>现在没法自动备份修改，请尽快保存</div>
+<main hidden>
+  <section id="left">
+    <div id="pager">
+      <button id="prev" disabled>‹ 上一页</button>
+      <span id="pageLabel" class="muted">未打开文件</span>
+      <button id="next" disabled>下一页 ›</button>
+      <span id="zoomBox">
+        <button id="zoomOut" title="缩小">−</button>
+        <button id="zoomLabel" title="回到 100%">100%</button>
+        <button id="zoomIn" title="放大">+</button>
+      </span>
+      <span id="rotBadge"></span>
+      <span class="muted" id="edits"></span>
+      <button id="undoBtn" disabled>撤回最近一处</button>
+      <span id="version"></span>
+    </div>
+    <div id="viewport"><div id="stage"><img id="pageImg" alt="" draggable="false"><div id="marker" hidden></div><div id="ghost" hidden></div></div></div>
+  </section>
+  <aside id="right">
+    <div id="tabs">
+      <div class="tabgroup main">
+        <button data-mode="replace" class="on">改字</button>
+        <button data-mode="find">查找替换</button>
+      </div>
+      <div class="tabgroup minor">
+        <button data-mode="add">加字</button>
+        <button data-mode="sign">签名</button>
+        <button data-mode="form">填表</button>
+        <button data-mode="pages">页面</button>
+      </div>
+    </div>
+    <section id="pane-replace" class="pane" style="display:contents">
+    <div>
+      <h2>原文字</h2>
+      <div id="orig" class="muted">点左边页面上要改的字</div>
+    </div>
+    <div>
+      <h2>新文字</h2>
+      <input type="text" id="newtext" disabled spellcheck="false">
+    </div>
+    <div>
+      <h2>这些字能不能写</h2>
+      <div id="pieces" class="muted">—</div>
+    </div>
+    <div>
+      <h2>放不放得下</h2>
+      <div id="bar"><div class="fill"></div><div class="mark"></div></div>
+      <div id="barlabel" class="muted">—</div>
+    </div>
+    <div class="row">
+      <button id="previewBtn" disabled>预览</button>
+      <button id="writeBtn" class="primary" disabled>写入并保存</button>
+    </div>
+    </section>
+
+    <section id="pane-add" class="pane" hidden>
+      <p class="hint">在页面上点要加字的位置。点在表格的空格子里，会自动和同一行的字对齐，字体、大小、颜色也跟同一行一样。</p>
+      <div><h2>位置</h2><div id="addPos" class="muted">还没点位置</div></div>
+      <div><h2>文字</h2><input type="text" id="addText" disabled spellcheck="false"></div>
+      <div class="row" style="align-items:center"><span class="muted">字号</span>
+        <input type="number" id="addSize" min="4" max="72" step="0.5" placeholder="自动" disabled><span class="muted">（空着就跟旁边的字一样大）</span></div>
+      <div><h2>这些字能不能写</h2><div id="addPieces" class="muted">—</div></div>
+      <div><h2>放不放得下</h2><div id="addBarLabel" class="muted">—</div></div>
+      <div class="row"><button id="addBtn" class="primary" disabled>放上去</button></div>
+    </section>
+
+    <section id="pane-sign" class="pane" hidden>
+      <div><h2>签名</h2>
+        <canvas id="sigpad" width="720" height="280"></canvas>
+        <div class="row" style="margin-top:6px">
+          <button id="sigClear">清除</button>
+          <button id="sigUseDrawn">用画的这个</button>
+          <button id="sigPick">选图片…</button>
+          <label class="muted"><input type="checkbox" id="sigWhite" checked> 去掉白底</label>
+        </div>
+        <p class="hint">在上面框里用鼠标或触控板写，或者选一张白纸黑字的签名照片。</p>
+      </div>
+      <div><h2>当前签名</h2><img id="sigimg" alt="" hidden><div id="sigNone" class="muted">还没有</div></div>
+      <div class="row" style="align-items:center"><span class="muted">宽度</span>
+        <input type="number" id="sigWidth" min="10" max="500" step="5" value="120"><span class="muted">（数字越大，签名越大）</span></div>
+      <p class="hint">然后在页面上点签名的左上角。</p>
+      <div class="row"><button id="sigBtn" class="primary" disabled>放上去</button></div>
+    </section>
+
+    <section id="pane-form" class="pane" hidden>
+      <div id="formInfo" class="hint"></div>
+      <div id="formList" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div class="row"><button id="formBtn" class="primary" disabled>填入</button></div>
+    </section>
+
+    <section id="pane-pages" class="pane" hidden>
+      <p class="hint">点缩略图选页（按住 Shift 连选，⌘ 多选），拖动缩略图调整顺序，双击在左边打开。
+        删错了、转错了，点「撤回最近一处」就回来。</p>
+      <div class="row">
+        <button id="rotL" title="选中的页向左转 90°">↺ 向左转</button>
+        <button id="rotR" title="选中的页向右转 90°">↻ 向右转</button>
+        <button id="pgUp" title="选中的页往前挪一位">↑ 前移</button>
+        <button id="pgDown" title="选中的页往后挪一位">↓ 后移</button>
+        <button id="pgDel">删除</button>
+      </div>
+      <div class="row">
+        <button id="insBlank" title="在选中的页后面（没选就在最后）插入一页空白页">插入空白页</button>
+        <button id="insPdf" title="在选中的页后面（没选就在最后）插入另一个 PDF 的页">插入 PDF…</button>
+        <button id="mergePdf" title="把另一个 PDF 的全部页接在最后">合并 PDF 到末尾…</button>
+      </div>
+      <div><input type="text" id="insRanges" placeholder="（可选）只插入其中几页，例如 1-3, 5" spellcheck="false"></div>
+      <div id="pgInfo" class="muted"></div>
+      <div id="thumbs"></div>
+      <div><h2>拆分</h2>
+        <input type="text" id="splitRanges" placeholder="例如 1-3, 4-10, 11-（按上面的新页码）" spellcheck="false">
+        <div class="row" style="margin-top:6px">
+          <button id="splitBtn">按范围拆分</button>
+          <button id="splitEach">每页一个文件</button>
+        </div>
+        <p class="hint">先把全部修改保存成新文件，再切成几个小文件，都放在原件旁边，文件名带页码，比如 _edited_p1-3.pdf。</p>
+      </div>
+    </section>
+
+    <section id="pane-find" class="pane" hidden>
+      <div><h2>查找</h2><input type="text" id="findQ" spellcheck="false" placeholder="要找的文字"></div>
+      <div><h2>替换为</h2><input type="text" id="findRep" spellcheck="false" placeholder="空着 = 删掉这几个字"></div>
+      <div class="row" style="align-items:center">
+        <button id="findBtn">查找全部</button>
+        <label class="muted"><input type="checkbox" id="findCase"> 不分大小写</label>
+      </div>
+      <p class="hint">只换找到的这几个字，旁边的字不动。放不下或缺字的会标红、不能勾，其余照常换。
+        点一处能看到它在哪、换完什么样；取消勾选就跳过它。分在两格或两行里的词找不到。</p>
+      <div id="findSum" class="muted"></div>
+      <div class="row">
+        <button id="findAll">全选可替换的</button>
+        <button id="findNone">全不选</button>
+      </div>
+      <div id="hitList"></div>
+      <div class="row"><button id="findApply" class="primary" disabled>替换勾选的</button></div>
+      <p class="hint">替换后还没有保存，要点下面的「保存全部修改」。换错了，撤回一次就整批撤回。</p>
+    </section>
+
+    <section id="pane-items" style="display:contents">
+      <div id="itemBox" hidden><h2>选中的这一项</h2><div id="itemLabel"></div>
+        <div class="row" style="margin-top:6px"><button id="itemDel">删掉它</button></div></div>
+    </section>
+
+    <div class="row"><button id="saveBtn" disabled title="存成一个新文件，放在原件旁边，文件名多一个 _edited；原件不动">保存全部修改</button></div>
+    <div id="msg"></div>
+    <div id="previews" hidden>
+      <figure><img id="beforeImg" alt="修改前"><figcaption>修改前</figcaption></figure>
+      <figure><img id="afterImg" alt="修改后"><figcaption>修改后</figcaption></figure>
+    </div>
+    <div class="row"><button id="revealBtn" hidden>在访达中显示</button></div>
+    <div id="result" hidden></div>
+  </aside>
+</main>
+<dialog id="existsDlg">
+  <form method="dialog">
+    <div>已经有同名的文件：</div>
+    <ul id="existsList"></ul>
+    <div class="muted">「覆盖」会换掉上面的文件。「另存为」不动它们，用新名字保存，后面再保存也用这个新名字。</div>
+    <div class="row" style="margin-top:12px">
+      <button value="overwrite" id="existsOverwrite">覆盖</button>
+      <button value="saveas" id="existsSaveAs" class="primary">另存为</button>
+      <button value="cancel" id="existsCancel">取消</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="leaveDlg">
+  <form method="dialog">
+    <div id="leaveText"></div>
+    <div class="row">
+      <button value="save" id="leaveSave" class="primary" autofocus>保存</button>
+      <button value="discard" id="leaveDiscard">不保存</button>
+      <button value="cancel" id="leaveCancel">取消</button>
+    </div>
+  </form>
+</dialog>
+<script>
+// DPI: CSS pixels per inch of page at 100%. SCALE (CSS pixels per pt) follows the zoom.
+const DPI = 110, ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+let zoom = 1, SCALE = DPI / 72;
+const $ = id => document.getElementById(id);
+const st = {
+  doc: null, path: "", pages: 0, page: 0, runs: [], sel: null,   // sel: the selected run object
+  check: null,                // last /check result for (sel, text)
+  pending: null,              // {bbox, text}: previewed (in memory) but not yet written
+  edits: 0, unsaved: false,   // unsaved: the copy differs from the last good file (the server decides)
+  savedDoc: null,             // the document the 「已保存」 notice in #result is about
+  mode: "replace",            // replace | add | sign | form
+  items: [], selItem: null,   // overlays on this page (added text, signatures, field values)
+  fields: [], fieldsTotal: 0, selField: null,
+  addPt: null, addCheck: null,      // click point (pt) and last /add/check
+  sig: null, sigPt: null,           // {sig, w, h, png_b64} and the click point
+  // Page management: the pages the saved file will have. st.pos is the position
+  // shown on the left; st.page is that page's number in the original (what every
+  // edit call uses), or null for a blank page or a page of another PDF.
+  layout: [], pos: 0, origPages: 0, pgSel: new Set(), pgAnchor: null,
+  // Find & replace: the last /find answer, which hits are ticked, the one shown.
+  find: { hits: [], on: new Set(), cur: null, q: null },
+  name: "", server: null,     // file name; last /state answer
+  savedPath: null,            // the last file saved and checked; shown only while nothing has changed since
+  drafts: [],                 // unsaved changes left over for the open file
+  ptW: 0,                     // width of the shown page in pt
+};
+
+function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+// Older versions kept the last file under these keys; they are never read, only removed.
+for (const k of ["pdfrewrite.lastFile", "pdfrewrite.path", "pdfrewrite.lastPath"])
+  try { localStorage.removeItem(k); } catch (e) {}
+
+// To the Mac window, if the page runs in one.
+function post(m) {
+  const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pdfapp;
+  if (h) h.postMessage(JSON.stringify(m));
+}
+
+async function api(method, url, body) {
+  let r;
+  try {
+    r = await fetch(url, {
+      method, headers: body ? { "content-type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) { throw new Error("连不上 PDF改字，它可能已经退出了。重新打开 PDF改字 再试"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = data.detail;
+    const e = new Error(typeof d === "string" ? d :
+      d && d.exists ? `已存在：${d.exists.map(base).join("、")}` : `这一步没有成功，请再试一次`);
+    e.status = r.status; e.detail = d;
+    if (r.status === 403) e.message = /^\/(sig\/)?pick(\?|$)/.test(url) ? NO_ORIGIN_PICK : NO_ORIGIN;
+    throw e;
+  }
+  return data;
+}
+function base(path) { return path.split("/").pop(); }
+
+// Ask what to do when the file(s) a write would create are already on disk.
+// Resolves "overwrite", "saveas" or null (cancel, Esc).
+function askExists(d) {
+  const dlg = $("existsDlg");
+  $("existsList").replaceChildren(...d.exists.map(p => {
+    const li = document.createElement("li"); li.textContent = base(p); return li; }));
+  $("existsSaveAs").textContent = `另存为 ${base(d.suggestion || "")}`;
+  $("existsSaveAs").hidden = !d.suggestion;        // no free name fits next to the original
+  dlg.returnValue = "";
+  return new Promise(res => {
+    dlg.addEventListener("close", () => res(["overwrite", "saveas"].includes(dlg.returnValue) ? dlg.returnValue : null),
+                         { once: true });
+    dlg.showModal();
+  });
+}
+
+// POST a write (/save, /split). A 409 "already exists" asks the user, then
+// sends again with overwrite or the suggested name. null = the user cancelled.
+async function writeFile(url, body) {
+  say("");                                   // an earlier "cancelled" must not linger
+  try {
+    return await api("POST", url, body);
+  } catch (e) {
+    if (e.status !== 409 || !e.detail || !e.detail.exists) throw e;
+    const choice = await askExists(e.detail);
+    if (!choice) {
+      // A split that stopped at a part: the main file and earlier parts are on disk.
+      const done = e.detail.saved;
+      if (done) {
+        showSaved(done);
+        say(`已取消：上面这些文件已经写好；${e.detail.exists.map(base).join("、")} 已存在，没有覆盖，后面的几份没有写`);
+      } else {
+        say("已取消：没有保存，修改都还在");
+      }
+      return null;
+    }
+    return api("POST", url, choice === "overwrite" ? { ...body, overwrite: true }
+                                                   : { ...body, out_name: base(e.detail.suggestion) });
+  }
+}
+
+// A 403 is the server's check that a request comes from this page. The page itself never fails it
+// in the window; if it does, nothing was done.
+const NO_ORIGIN_PICK = "选文件的窗口没能打开。退出 PDF改字 再打开，重试一次";
+const NO_ORIGIN = "这一步没有执行。退出 PDF改字 再打开，重试一次";
+let saySeq = 0;
+function say(text) { saySeq++; $("msg").textContent = $("homeMsg").textContent = text || ""; }
+
+// Every change to the working copy goes through here: 「已保存」 must not stay up
+// next to a change that is not in the saved file, or over another document. It
+// comes back when the copy is again what was saved (a preview dropped, an undo).
+let savedSeq = 0;                     // an /unsaved answer counts only if nothing newer was asked or heard since
+function setEdits(r) { savedSeq++; st.edits = r.edits; st.unsaved = r.unsaved; savedNotice(); }
+// Not over words still in a box either: a preview dropped to save them must not flash it.
+function savedNotice() { $("result").hidden = st.unsaved || !st.doc || st.savedDoc !== st.doc || typed(); }
+// After a write that was cancelled or failed, and on a page turn. Someone may have replaced
+// or deleted the last saved file, so ask; without an answer the notice stays hidden.
+async function recheckSaved() {
+  const seq = ++savedSeq;
+  try {
+    const r = await api("GET", `/unsaved/${st.doc}`);
+    if (seq === savedSeq) setEdits(r);
+  } catch (e) { if (seq === savedSeq) $("result").hidden = true; }
+}
+function saveHint() {
+  return st.unsaved ? "（还没保存，点「保存全部修改」才会写进新文件）"
+    : st.edits ? "（现在和上次保存的文件一样，不用再保存）" : "（现在和原件一样，没有要保存的修改）";
+}
+
+// ------------------------------------------------------------ open ----
+// token: a one-time token from the window (/?open=…), sent instead of a path.
+async function openDoc(path, fresh = false, token = null) {
+  say("");
+  $("docinfo").textContent = "正在打开…";
+  let d;
+  try { d = await api("POST", "/open", token ? { token } : { path, fresh }); }
+  catch (e) {
+    $("docinfo").textContent = "";
+    if (!token && (e.status === 404 || e.status === 422))
+      e.message = `${e.status === 404 ? "找不到" : "打不开"}这个文件：${base(path)}`;
+    throw e;
+  }
+  await applyOpen(d);
+}
+
+// What /open and /draft/resume answer, put on screen.
+async function applyOpen(d) {
+  if (d.doc_id !== st.doc) resetDoc();
+  st.name = base(d.path); st.drafts = d.drafts || [];
+  st.doc = d.doc_id; st.path = d.path; st.pending = null;
+  setEdits({ edits: d.edits.length, unsaved: d.unsaved });
+  st.origPages = d.pages; st.layout = d.layout; st.pages = d.layout.length; st.pgSel = new Set();
+  st.fieldsTotal = d.fields_total;
+  clearFind();
+  const missing = d.fonts.filter(f => !f.local).map(f => f.name);
+  $("docinfo").textContent = `${d.path.split("/").pop()} · ${d.pages} 页` +
+    (missing.length ? ` · 有 ${missing.length} 种字体这台电脑没有，只能用文件里已有的字` : "");
+  $("docinfo").title = missing.join("、");
+  showEditor(true); renderDraftBar();
+  const saved = parseInt(load(`pdfrewrite.page.${d.path}`) || "0", 10);
+  await showPage(Math.min(Math.max(saved, 0), st.pages - 1));
+}
+
+async function showPage(pos) {
+  st.pos = pos;
+  const sl = st.layout[pos];
+  st.page = sl.editable ? sl.page : null;
+  select(null); st.addPt = null; st.sigPt = null; st.selItem = null; st.selField = null;
+  store(`pdfrewrite.page.${st.path}`, String(pos));
+  pageLabel();
+  navState();
+  // Asked first, but the page does not wait for it. Only for 「已保存」: a failed check's warning stays up.
+  const claimed = st.savedDoc === st.doc && !st.unsaved;
+  await Promise.all([claimed ? recheckSaved() : null, refreshPage()]);
+}
+
+function layoutChanged() {
+  return st.layout.length !== st.origPages ||
+    st.layout.some((sl, i) => sl.src !== "orig" || sl.page !== i || sl.rotate);
+}
+
+function pageLabel() {
+  const sl = st.layout[st.pos];
+  let t = `第 ${st.pos + 1} / ${st.layout.length} 页`;
+  if (sl.src !== "orig") t += `（${sl.label}：只能调整页面，不能在这里改字）`;
+  else t += layoutChanged() ? `（原第 ${sl.page + 1} 页）` : "";
+  $("pageLabel").textContent = t;
+  $("rotBadge").textContent = !sl.rotate ? "" : sl.editable ?
+    `保存时这一页会旋转 ${sl.rotate}°（这里按原方向显示，方便改字）` : `已旋转 ${sl.rotate}°`;
+}
+
+function navState() {
+  off("prev", !st.doc || st.pos <= 0);
+  off("next", !st.doc || st.pos >= st.layout.length - 1);
+}
+
+// A preview is a real edit of the in-memory copy. Until it is written, any other
+// action (new text, another run, another page) undoes it first, so the next
+// check measures against the original run, not the narrower previewed one.
+async function dropPending() {
+  if (!st.pending) return;
+  const p = st.pending; st.pending = null;
+  const r = await api("POST", "/undo", { doc: st.doc });
+  setEdits(r);
+  $("previews").hidden = true;
+  await refreshPage(p.origBbox);
+}
+
+let pageSeq = 0, imgDone = () => {};
+async function refreshPage(keepBbox) {
+  // Only the latest refresh may draw: an older one finishing late would put the
+  // previous page's boxes over this page's image. Old boxes go at once.
+  const seq = ++pageSeq, n = st.page;
+  st.runs = []; drawRuns();
+  const img = $("pageImg");
+  imgDone();                          // the refresh this one replaces gets no load event: let it end
+  await new Promise(res => { imgDone = img.onload = img.onerror = res; img.src = pageUrl(n); });
+  if (seq !== pageSeq) return;        // replaced meanwhile, maybe by another document: do not ask for the old page
+  // A blank page or another PDF's page: shown as it will be saved, nothing to edit on it.
+  const [runs, items, fields] = n === null ? [[], [], []] : await Promise.all([api("GET", `/runs/${st.doc}/${n}`),
+    api("GET", `/items/${st.doc}/${n}`), api("GET", `/fields/${st.doc}/${n}`)]);
+  if (seq !== pageSeq) return;
+  st.runs = runs; st.items = items; st.fields = fields;
+  if (st.selItem && !items.some(i => i.op === st.selItem.op)) st.selItem = null;
+  drawRuns();
+  renderItem(); renderForm();
+  if (!st.sel) $("orig").textContent = n === null || runs.length ? NO_SEL :
+    "这一页没有能改的文字。如果看得见字却点不了，它多半是扫描件或图片，改不了";
+  $("edits").textContent = st.edits ? `已改 ${st.edits} 处` : "";
+  applyState();
+  if (st.mode === "pages") {          // rebuild only when the pages changed, not on every page turn
+    if ($("thumbs").dataset.key !== `${st.doc}:${st.edits}`) renderThumbs(); else markThumbs();
+  }
+  if (keepBbox) {
+    const r = st.runs.find(r => sameBox(r.bbox, keepBbox));
+    if (r) select(r, true);
+  }
+}
+
+// ------------------------------------------------------------ zoom ----
+// Sharp on a Retina screen: ask for devicePixelRatio times the pixels (the server stops at 300
+// dpi), and give the image the page's size times the zoom in CSS.
+function pageUrl(n) {
+  const dpi = Math.min(300, Math.round(DPI * zoom * (window.devicePixelRatio || 1)));
+  return (n === null ? `/thumb/${st.doc}/${st.pos}.png` : `/page/${st.doc}/${n}.png`) + `?dpi=${dpi}&v=${Date.now()}`;
+}
+function fitImg() { $("pageImg").style.width = st.ptW ? `${st.ptW * SCALE}px` : ""; }
+$("pageImg").addEventListener("load", () => {
+  const img = $("pageImg"), m = /[?&]dpi=(\d+)/.exec(img.src);
+  if (m) { st.ptW = img.naturalWidth * 72 / +m[1]; fitImg(); }
+});
+
+// Only the picture and the boxes change: the selection and whatever is typed stay.
+function setZoom(z) {
+  if (!st.doc || z === zoom) return;
+  const view = $("viewport"), stage = $("stage"), v = view.getBoundingClientRect();
+  const mx = v.left + view.clientWidth / 2, my = v.top + view.clientHeight / 2;
+  const before = stage.getBoundingClientRect(), x = (mx - before.left) / SCALE, y = (my - before.top) / SCALE;
+  zoom = z; SCALE = DPI * zoom / 72;
+  $("zoomLabel").textContent = `${Math.round(zoom * 100)}%`;
+  $("zoomOut").disabled = zoom <= ZOOMS[0];
+  $("zoomIn").disabled = zoom >= ZOOMS[ZOOMS.length - 1];
+  fitImg(); drawRuns();
+  const after = stage.getBoundingClientRect();
+  view.scrollLeft += after.left + x * SCALE - mx;
+  view.scrollTop += after.top + y * SCALE - my;
+  $("pageImg").src = pageUrl(st.page);
+}
+$("zoomIn").onclick = () => setZoom(ZOOMS[Math.min(ZOOMS.indexOf(zoom) + 1, ZOOMS.length - 1)]);
+$("zoomOut").onclick = () => setZoom(ZOOMS[Math.max(ZOOMS.indexOf(zoom) - 1, 0)]);
+$("zoomLabel").onclick = () => setZoom(1);
+
+function sameBox(a, b) { return a && b && a.every((v, i) => Math.abs(v - b[i]) <= 0.5); }
+
+function box(el, [x0, y0, x1, y1]) {
+  Object.assign(el.style, { left: `${x0 * SCALE}px`, top: `${y0 * SCALE}px`,
+    width: `${(x1 - x0) * SCALE}px`, height: `${(y1 - y0) * SCALE}px` });
+}
+
+function drawRuns() {
+  document.querySelectorAll(".run, .item, .field, .hit").forEach(e => e.remove());
+  $("stage").classList.toggle("placing", st.mode === "add" || st.mode === "sign");
+  for (const it of st.items) {
+    if (!it.bbox) continue;
+    const el = document.createElement("div");
+    el.className = "item" + (st.selItem && st.selItem.op === it.op ? " selected" : "");
+    box(el, it.bbox); el.title = it.label;
+    el.onclick = guard(async ev => { ev.stopPropagation(); await dropPending(); st.selItem = it; drawRuns(); renderItem(); });
+    $("stage").appendChild(el);
+  }
+  if (st.mode === "form") {
+    for (const f of st.fields) {
+      const el = document.createElement("div");
+      el.className = "field" + (st.selField === f.name ? " selected" : "");
+      box(el, f.rect); el.title = f.name;
+      el.onclick = ev => { ev.stopPropagation(); st.selField = f.name; drawRuns(); renderForm(true); };
+      $("stage").appendChild(el);
+    }
+  }
+  drawMarker();
+  if (st.mode === "find") drawHits();
+  if (st.mode !== "replace") return;
+  for (const r of st.runs) {
+    const el = document.createElement("div");
+    el.className = "run" + (r.edited ? " edited" : "") + (st.sel && sameBox(st.sel.bbox, r.bbox) ? " selected" : "");
+    box(el, r.bbox);
+    el.title = r.text;
+    el.onclick = guard(async () => {
+      await dropPending();
+      const now = st.runs.find(x => sameBox(x.bbox, r.bbox));    // the page may have been redrawn since
+      if (now) select(now);
+    });
+    $("stage").appendChild(el);
+  }
+}
+
+// ---------------------------------------------------------- select ----
+const NO_SEL = "点左边页面上要改的字";
+function select(r, keepText) {
+  st.sel = r; st.check = null;
+  if (!keepText) st.pending = null;
+  drawRuns();
+  $("orig").textContent = r ? r.text : NO_SEL;
+  $("orig").classList.toggle("muted", !r);
+  $("newtext").disabled = !r;
+  if (!keepText) {
+    $("newtext").value = r ? r.text : "";     // as is: unchanged text must lay out unchanged
+    $("previews").hidden = true;
+  }
+  renderCheck();
+  if (r) { $("newtext").focus(); runCheck(); } else ++checkSeq;    // an answer still on its way has no run
+}
+
+// ----------------------------------------------------------- check ----
+let checkTimer = null, checkSeq = 0;
+$("newtext").addEventListener("input", () => {
+  clearTimeout(checkTimer);
+  const said = saySeq;
+  checkTimer = setTimeout(afterHold(async () => {
+    if (st.pending && $("newtext").value !== st.pending.text) await dropPending();
+    await runCheck(said);
+  }), 200);
+  st.check = null; renderCheck();
+});
+// Enter, but not the one that picks a pinyin word.
+const isEnter = e => e.key === "Enter" && !e.isComposing && e.keyCode !== 229;
+$("newtext").addEventListener("keydown", e => { if (isEnter(e)) $("previewBtn").click(); });
+
+// said: what was on screen when this check was asked for. A message that came later (a save that
+// failed) is not taken away by its answer.
+async function runCheck(said = saySeq) {
+  if (!st.sel) return;
+  const text = $("newtext").value, seq = ++checkSeq;
+  if (!text) { st.check = null; renderCheck(); return; }
+  try {
+    const c = await api("POST", "/check", { doc: st.doc, page: st.page, bbox: st.sel.bbox, text });
+    if (seq === checkSeq) { st.check = { ...c, text }; renderCheck(); if (said === saySeq) say(""); }
+  } catch (e) { if (seq === checkSeq) { st.check = null; renderCheck(); say(e.message); } }
+}
+
+const SOURCE = { local: "可以写", subset: "可以写（文件里自带这个字）", none: "写不了，这台电脑没有这个字的字体" };
+
+function fitLabel(c) {
+  return c.errors && c.errors.length ? "这里的字体认不准，改不了" :
+    !c.ok ? "有字写不了（上面标红的），换个说法再试" : c.fits ? "放得下" : "太宽，放不下，删几个字再试";
+}
+
+function renderCheck() {
+  const c = st.check, P = $("pieces");
+  P.textContent = "";
+  if (!c) {
+    P.textContent = "—"; P.classList.add("muted");
+    $("barlabel").textContent = "—"; $("barlabel").classList.remove("bad"); $("bar").classList.remove("bad");
+    $("bar").querySelector(".fill").style.width = "0";
+    $("bar").querySelector(".mark").style.left = "0";
+  } else {
+    P.classList.remove("muted");
+    const kept = document.createElement("div");
+    kept.className = "f";
+    kept.textContent = c.pieces.length ? (c.kept ? `${c.kept} 个字不动，新写的字：` : "新写的字：")
+      : c.text === st.sel.text ? "还没有改动" : "只删字，剩下的字不动";
+    kept.style.flexBasis = "100%";
+    P.appendChild(kept);
+    for (const p of c.pieces) {
+      const el = document.createElement("div");
+      el.className = "piece" + (p.source === "none" ? " bad" : "");
+      const t = document.createElement("div"); t.className = "t";
+      for (const ch of p.text) {
+        const s = document.createElement("span"); s.textContent = ch;
+        if (p.source === "none" && !p.error && p.missing.includes(ch)) s.className = "miss";
+        t.appendChild(s);
+      }
+      const f = document.createElement("div"); f.className = "f";
+      f.textContent = `${p.font} · ${p.error ? "这个字体认不准，改不了" : SOURCE[p.source] || p.source}`;
+      el.append(t, f); P.appendChild(el);
+    }
+    const nowidth = c.errors && c.errors.length > 0;      // font not known: no width to measure
+    const max = Math.max(nowidth ? 0 : c.new_width, c.available_width) * 1.1;
+    const bar = $("bar");
+    bar.classList.toggle("bad", nowidth || !c.fits);
+    bar.querySelector(".fill").style.width = nowidth ? "0%" : `${(c.new_width / max) * 100}%`;
+    bar.querySelector(".mark").style.left = `${(c.available_width / max) * 100}%`;
+    $("barlabel").textContent = fitLabel(c);
+    $("barlabel").classList.toggle("bad", !c.ok || !c.fits);
+  }
+  const good = !!(c && c.ok && c.fits && c.text === $("newtext").value);
+  off("previewBtn", !good);
+  off("writeBtn", !good);      // no approximate fonts exist in this version, so never red
+}
+
+// --------------------------------------------------- preview / write ----
+async function preview() {
+  const text = $("newtext").value;
+  if (st.pending && st.pending.text === text) return;    // already previewed
+  await dropPending();
+  const bbox = st.sel.bbox;
+  const r = await api("POST", "/replace", { doc: st.doc, page: st.page, bbox, text, shrink: false });
+  setEdits(r);
+  st.pending = { origBbox: bbox, text };
+  $("beforeImg").src = "data:image/png;base64," + r.before_png_b64;
+  $("afterImg").src = "data:image/png;base64," + r.after_png_b64;
+  await refreshPage(r.bbox);          // selects the new run, keeps the typed text
+  $("previews").hidden = false;
+}
+
+async function write() {
+  $("result").hidden = true;          // the previous write's result must not pass for this one
+  const text = $("newtext").value;
+  if (!st.pending || st.pending.text !== text) {
+    try { await preview(); } catch (e) { await recheckSaved(); throw e; }    // refused: nothing changed
+  }
+  await save();
+  select(null);                      // pick the next run; avoids writing the same edit twice
+}
+
+async function save() {
+  $("result").hidden = true;
+  let s = null;
+  try { s = await writeFile("/save", { doc: st.doc }); }
+  finally { if (!s) await recheckSaved(); }
+  if (s) { showSaved(s); st.savedPath = keptIn(s); }
+  return s;
+}
+// The file the changes are in now, or null: a failed check, or replaced right after it was written.
+function keptIn(s) { return s.ok && !s.unsaved ? s.path : null; }
+
+// The 保存全部修改 button and 「保存」 when leaving: what is typed or previewed goes in too.
+// Answers the saved file's path, or null when nothing was saved, or not for good.
+async function saveAll() {
+  await commitTyped();
+  const s = await save();
+  if (!s) return null;
+  select(null);
+  await refreshPage();
+  return keptIn(s);
+}
+
+function showSaved(s) {
+  st.pending = null; savedSeq++;
+  const lost = s.ok && s.unsaved;    // written and checked, then changed by someone else before this answer
+  st.unsaved = s.unsaved; st.savedDoc = s.ok && !lost ? st.doc : null;
+  const c = s.compare, k = s.kept;
+  const ov = s.overlays || { checked: 0, failures: [], approximate_fields: [] };
+  const q = s.search;
+  const R = $("result");
+  R.hidden = false; R.className = s.ok && !lost ? "ok" : "bad";
+  if (s.split && !s.split.done) { R.className = "bad"; say(s.split.reason); }   // #msg: red; text from the server
+  if (lost) {
+    R.textContent = `这次没有保存住：${base(s.path)} 刚写好就被别的程序改动或删掉了。\n原件没有动，修改都还在，请再保存一次。`;
+    return;
+  }
+  R.textContent = s.ok ? `已保存：${base(s.path)}\n放在原件旁边，原件没有动。${q.checked ? "新文字已核对，能搜到。" : ""}\n`
+    : `已保存，但自动核对没通过，先别用这个文件：${base(s.path)}\n原件没有动。请打开文件看看改的地方，或把下面的明细发给维护的人。\n`;
+  if (ov.approximate_fields.length) R.append(`注意：${ov.approximate_fields.join("、")} 里的中文用的是相近的字体，因为表单自带的字体没有中文。\n`);
+  if (s.parts && s.parts.length) R.append(`拆成了 ${s.parts.length} 个文件：\n${s.parts.map(base).join("\n")}\n`);
+  // For whoever maintains this: closed unless something failed.
+  const more = document.createElement("details"), sum = document.createElement("summary");
+  more.open = !s.ok; sum.textContent = "核对明细";
+  const pgs = a => a.length ? `第 ${a.map(p => p + 1).join("、")} 页` : "没有";
+  more.append(sum, `${s.path}\n` +
+    `字体：${s.fonts_unchanged ? "没改的字字体没有变化" : s.fonts_failures.join("；")}` +
+    (s.fonts_removed.length ? `（没有字再用、不留在新文件里的：${s.fonts_removed.join("、")}）` : "") + "\n" +
+    `新文字：${q.ok ? `${q.checked} 处都能搜到` : q.failures.join("；")}\n` +
+    `没改的字：${k.ok ? `${k.checked} 个都还在原来的位置` : k.failures.join("；")}\n` +
+    (s.layout_changed ? `页面有调整，现在共 ${s.pages} 页\n` : "") +
+    `有变化的页：${pgs(c.changed_pages)}${c.ok ? "，和改过的页一致" : `，但改过的是${pgs(c.expected_pages)}`}\n` +
+    (ov.checked ? `签名和表单：${ov.failures.length ? ov.failures.join("；") : `${ov.checked} 处都在`}\n` : ""));
+  R.append(more);
+}
+
+async function undo() {
+  const r = await api("POST", "/undo", { doc: st.doc });
+  setEdits(r); st.pending = null;
+  $("previews").hidden = true;
+  if (r.undone.kind === "page") {
+    st.layout = r.layout; st.pgSel = new Set();
+    await showPage(Math.min(st.pos, st.layout.length - 1));
+    say(`已撤回页面操作：${r.undone.text}${saveHint()}`);
+    return;
+  }
+  await refreshPage();
+  select(null);
+  if (r.undone.kind === "replace_all") {
+    clearFind();
+    say(`已撤回整批查找替换：${r.undone.count} 格${saveHint()}`);
+    return;
+  }
+  clearFind();
+  const what = { replace: "改字", add: "加字", signature: "签名", field: "填表" }[r.undone.kind] || "";
+  say(`已撤回${what}：原第 ${r.undone.page + 1} 页 “${r.undone.text}”${saveHint()}`);
+}
+
+// Actions can overlap: typing starts a check by itself, and so do a page box or a tab, which are
+// not buttons. The buttons stay locked until the last one has ended, whichever that is; only
+// then is each one set from the state. off() keeps the lock while an action redraws its part.
+const PG_BUTTONS = ["rotL", "rotR", "pgUp", "pgDown", "pgDel", "insBlank", "insPdf", "mergePdf", "splitBtn", "splitEach"];
+const ALWAYS_ON = ["pickBtn", "homeBtn", "homeOpen", "revealBtn", "draftBarResume", "draftBarDiscard", "rescanBtn"];  // usable whenever nothing is running
+const LOCKED = [...ALWAYS_ON, ...PG_BUTTONS, "freshBtn", "previewBtn", "writeBtn", "undoBtn", "prev", "next", "saveBtn",
+                "addBtn", "sigBtn", "formBtn", "itemDel", "findBtn", "findAll", "findNone", "findApply"];
+let running = 0, wake = [];
+function off(id, v) { $(id).disabled = running > 0 || v; }
+// Until every action has ended and the state asked after it is in.
+async function idle() {
+  do {
+    while (running) await new Promise(res => wake.push(res));
+    await stateNow;
+  } while (running);
+}
+function guard(fn) {
+  return async ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    running++;
+    LOCKED.forEach(id => off(id, true));
+    let out;
+    try { out = await fn(ev); } catch (e) { say(e.message); }
+    if (!--running) {
+      ALWAYS_ON.forEach(id => off(id, false));
+      renderCheck(); renderAdd(); renderSig(); renderForm(); renderFindBtns();
+      navState();
+      off("itemDel", !st.selItem);
+      pgButtons(); applyState();
+      wake.splice(0).forEach(f => f());
+    }
+    await updateState();
+    return out;
+  };
+}
+
+// While a file is written or closed, the editor takes no typing and no clicks: a tab, another word
+// or a thumbnail would undo what is being written, and the end of a save clears the boxes. This is
+// the only lock for that; the buttons outside <main> are locked by guard().
+let holding = 0, released = [], composing = false, composed = [];
+async function hold(fn, ready) {
+  const main = document.querySelector("main");
+  let had = null;
+  holding++;
+  try {
+    if (ready) await ready;
+    had = document.activeElement; main.inert = true;
+    return await fn();
+  } finally {
+    if (!--holding) {
+      main.inert = false;
+      if (main.contains(had) && document.activeElement === document.body) had.focus();   // go on typing after a cancelled save
+      released.splice(0).forEach(f => f());
+    }
+  }
+}
+// A pinyin word being typed is finished first, and then saved with the rest.
+function saving(fn) { return hold(fn, composing && new Promise(res => composed.push(res))); }
+// The checks that typing starts by itself: one that comes due during a write runs after it.
+function afterHold(fn) {
+  return async () => { while (holding) await new Promise(res => released.push(res)); await guard(fn)(); };
+}
+document.addEventListener("compositionstart", () => { composing = true; });
+for (const type of ["compositionend", "focusout"]) document.addEventListener(type, () => {
+  composing = false; composed.splice(0).forEach(f => f());
+});
+
+// ----------------------------------------------------------- state ----
+// Typed on the right but not yet in the working copy.
+function typedReplace() {
+  return !!st.sel && !$("newtext").disabled && $("newtext").value !== (st.pending ? st.pending.text : st.sel.text);
+}
+function typedAdd() { return st.mode === "add" && !!st.addPt && !!$("addText").value.trim(); }
+function typed() { return !!st.doc && (typedReplace() || typedAdd() || changedRows().length > 0); }
+// With nothing left to undo there can still be something to save: the last file has edits now undone.
+function isDirty() { return !!st.doc && (st.unsaved || typed()); }
+
+// Buttons and the window follow one place. applyState: from what is known now (typing);
+// updateState: ask the server first (after anything that changed the working copy).
+let stateSeq = 0, stateNow = null, lastState = "";
+function applyState() {
+  const doc = !!st.doc, dirty = isDirty(), s = st.server;
+  const saved = doc && !dirty && !!st.savedPath;
+  off("saveBtn", !dirty);
+  off("undoBtn", !st.edits);
+  off("freshBtn", !(doc && (st.edits || typed())));
+  $("revealBtn").hidden = !saved;
+  if (typed() && st.savedDoc === st.doc) $("result").hidden = true;     // 「已保存」 is not about these words
+  $("draftWarn").hidden = !(doc && s && s.draft_ok === false);
+  const m = JSON.stringify({ type: "state", doc, dirty, canUndo: !!(doc && s && s.can_undo),
+                             name: doc ? st.name : "", saved });
+  if (m !== lastState) { lastState = m; post(JSON.parse(m)); }
+}
+function updateState() { return stateNow = askState(++stateSeq, st.doc); }
+async function askState(seq, id) {
+  const heard = ++savedSeq;
+  let s = null, unsaved = true;               // no answer: do not claim it is saved
+  if (id) try { s = await api("GET", `/state/${id}`); unsaved = s.dirty; } catch (e) { s = st.server; }
+  if (seq !== stateSeq) return stateNow;      // asked again since: whoever waits gets the newest answer
+  if (id !== st.doc) return;                  // another file by now; the action that opened it asks again
+  st.server = s;
+  if (id && heard === savedSeq) { st.unsaved = unsaved; if (st.savedDoc === id) savedNotice(); }
+  applyState();
+}
+// The saved file may have been replaced while another app was in front.
+addEventListener("focus", () => { if (st.doc && !running) updateState(); });
+for (const type of ["input", "change"]) document.addEventListener(type, () => applyState());
+
+// Write what is typed into the working copy; throws a plain reason when it cannot go in.
+function whyNot(c, text) {
+  const lacking = [...new Set((c.pieces || []).filter(p => p.source === "none").flatMap(p => [...(p.missing || [])]))];
+  const why = c.errors && c.errors.length ? "这里的字体认不准" :
+    lacking.length ? `没有合适的字体写「${lacking.join("")}」` :
+    !c.fits ? "太长了，这个位置放不下，缩短一点再试" : "字体不合适";
+  return `“${text}”写不进去：${why}`;
+}
+function plain(text) { return () => { throw new Error(text); }; }
+
+async function commitTyped() {
+  clearTimeout(checkTimer); clearTimeout(addTimer);
+  if (typedReplace()) {
+    await dropPending();                      // measure against the original, not the preview
+    if (typedReplace()) {
+      ++checkSeq;
+      const text = $("newtext").value, req = { doc: st.doc, page: st.page, bbox: st.sel.bbox, text };
+      if (!text) throw new Error("新文字还是空的，写不进去，先填上字");
+      const c = await api("POST", "/check", req).catch(plain(`“${text}”写不进去：这一处改不了`));
+      st.check = { ...c, text }; renderCheck();
+      if (!(c.ok && c.fits)) throw new Error(whyNot(c, text));
+      const r = await api("POST", "/replace", { ...req, shrink: false })
+        .catch(plain(`“${text}”写不进去：这一处改不了`));
+      setEdits(r);
+      select(null);
+      await refreshPage();
+    }
+  }
+  if (typedAdd()) {
+    ++addSeq;
+    const req = addReq(), fail = plain(`“${req.text}”写不进去：这个位置加不了字`);
+    const c = await api("POST", "/add/check", req).catch(fail);
+    st.addCheck = { ...c, text: req.text, size_req: req.size }; renderAdd();
+    if (!(c.ok && c.fits)) throw new Error(whyNot(c, req.text));
+    await placeText().catch(fail);
+  }
+  const rows = changedRows();
+  if (rows.length) {
+    for (const r of rows) {
+      const res = await api("POST", "/fields",
+          { doc: st.doc, page: r._page, name: r._f.name, rect: r._f.rect, value: fieldVal(r) })
+        .catch(plain(`表单里的“${r._f.name}”填不进去`));
+      setEdits(res); r._orig = fieldVal(r);
+    }
+    clearForm();
+    await refreshPage();
+  }
+}
+function clearForm() { $("formList").textContent = ""; $("formList").dataset.key = ""; }
+function pgButtons() { PG_BUTTONS.forEach(id => off(id, !st.doc)); }
+
+// Reopening normally continues the in-memory edits; this throws them away first.
+$("freshBtn").onclick = guard(async () => {
+  const path = st.path;
+  if (!st.doc) return;
+  const n = st.edits;
+  if (!confirm(n ? `丢掉这个文件的 ${n} 处修改，从原件重新开始？已经保存的新文件不受影响。`
+                 : "从原件重新打开这个文件？没保存的修改会丢掉。")) return;
+  st.pending = null; $("previews").hidden = true; $("result").hidden = true;
+  await openDoc(path, true);
+  say("已从原件重新开始");
+});
+$("prev").onclick = guard(async () => { await dropPending(); await showPage(st.pos - 1); });
+$("next").onclick = guard(async () => { await dropPending(); await showPage(st.pos + 1); });
+$("previewBtn").onclick = guard(preview);
+$("writeBtn").onclick = guard(() => saving(write));
+$("undoBtn").onclick = guard(undo);
+
+// ------------------------------------------------------- home, leave ----
+function showEditor(on) {
+  $("home").hidden = on;
+  document.querySelector("header").hidden = !on;
+  document.querySelector("main").hidden = !on;
+}
+
+// Forget everything about the file that was open.
+function resetDoc() {
+  clearTimeout(checkTimer); clearTimeout(addTimer);
+  ++pageSeq; ++checkSeq; ++addSeq;
+  Object.assign(st, { doc: null, path: "", name: "", pages: 0, page: null, pos: 0, runs: [], sel: null, check: null,
+    pending: null, edits: 0, unsaved: false, savedDoc: null, items: [], selItem: null, fields: [], fieldsTotal: 0, selField: null, addPt: null,
+    addCheck: null, sigPt: null, layout: [], origPages: 0, pgSel: new Set(), pgAnchor: null, server: null,
+    savedPath: null, drafts: [], ptW: 0 });
+  for (const id of ["newtext", "addText", "addSize", "findQ", "findRep", "insRanges", "splitRanges"]) $(id).value = "";
+  for (const id of ["newtext", "addText", "addSize"]) $(id).disabled = true;
+  $("orig").textContent = NO_SEL; $("orig").classList.add("muted");
+  for (const id of ["previews", "result", "draftBar", "itemBox"]) $(id).hidden = true;
+  $("pageImg").removeAttribute("src");
+  $("thumbs").textContent = ""; $("thumbs").dataset.key = "";
+  $("docinfo").textContent = ""; $("edits").textContent = ""; $("rotBadge").textContent = "";
+  $("pageLabel").textContent = "未打开文件";
+  clearForm(); clearFind(); showMode("replace");
+}
+
+// onlySaved: the server looks at the saved file once more, and refuses when the changes are not in it.
+async function closeDoc(onlySaved) {
+  await api("POST", "/close", { doc: st.doc, only_saved: onlySaved });
+  resetDoc();
+  say("");
+}
+
+function fileLine(name, sub) {
+  const a = document.createElement("span"), b = document.createElement("span");
+  a.className = "name"; a.textContent = name;
+  b.className = "sub"; b.textContent = sub;
+  return [a, b];
+}
+function button(cls, text, onclick) {
+  const b = document.createElement("button");
+  b.className = cls; b.textContent = text; b.onclick = onclick;
+  return b;
+}
+async function showHome() {
+  showEditor(false);
+  let h = { recents: [], drafts: [] };
+  try { h = await api("GET", "/home"); } catch (e) { say(e.message); }
+  $("draftList").replaceChildren(...h.drafts.map(d => {
+    const el = document.createElement("div"), info = document.createElement("div");
+    el.className = "draft"; info.className = "info";
+    const when = new Date(d.saved_at * 1000).toLocaleString("zh-CN",
+      { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    info.append(...fileLine(d.name, `在 ${d.folder} · ${d.changes} 处修改 · ${when}`));
+    el.append(info, button("resume primary", "接着改", () => resumeDraft(d.id)),
+              button("discard", "不要了", guard(async () => { if (await discardDraft(d)) await showHome(); })));
+    return el;
+  }));
+  $("recentList").replaceChildren(...h.recents.map(r => {
+    const b = button("recent", "", () => openOther({ path: r.path }));
+    b.append(...fileLine(r.name, r.folder));
+    return b;
+  }));
+  $("homeDrafts").hidden = !h.drafts.length;
+  $("homeRecents").hidden = !h.recents.length;
+  $("homeOpen").classList.toggle("primary", !h.drafts.length);      // one main button at a time
+}
+
+async function discardDraft(d) {
+  if (!confirm(`不要“${d.name}”上次没保存的修改吗？这 ${d.changes} 处修改会丢掉，原件不受影响。`)) return false;
+  await api("POST", "/draft/discard", { id: d.id });
+  return true;
+}
+
+function renderDraftBar() {
+  const d = st.drafts[0];
+  $("draftBar").hidden = !d;
+  if (d) $("draftBarText").textContent = `这个文件上次有 ${d.changes} 处修改没保存`;
+}
+
+function askLeave() {
+  const dlg = $("leaveDlg");
+  $("leaveText").textContent = `“${st.name}”有修改还没保存`;
+  dlg.returnValue = "";
+  return new Promise(res => {
+    dlg.addEventListener("close", () => res(["save", "discard"].includes(dlg.returnValue) ? dlg.returnValue : "cancel"),
+                         { once: true });
+    dlg.showModal();
+  });
+}
+
+// true: the file is closed and the home page is up. false: it stays open.
+let leaving = null;
+function requestLeave() {
+  if (!leaving) leaving = leave().catch(e => { say(e.message); return false; }).finally(() => { leaving = null; });
+  return leaving;
+}
+async function leave() {
+  if (running) await idle();
+  if (!st.doc) return true;
+  if (!isDirty()) await updateState();
+  const choice = isDirty() ? await askLeave() : "clean";
+  if (choice === "cancel") return false;
+  return hold(async () => {
+    await idle();
+    let saved = choice === "clean" ? st.savedPath : null;
+    if (choice === "save") {
+      saved = await guard(saveAll)();
+      if (!saved) return false;
+    }
+    await guard(() => closeDoc(choice !== "discard"))();
+    if (st.doc) return false;
+    await showHome();
+    if (saved) say(`已保存：${base(saved)}`);
+    return true;
+  });
+}
+
+// Every way to another file goes through here, one at a time.
+let opening = Promise.resolve();
+function afterLeaving(open) {
+  opening = opening.then(async () => { if (await requestLeave()) await guard(open)(); })
+    .catch(e => say(e.message));
+  return opening;
+}
+function openOther({ path, token }) { return afterLeaving(() => openDoc(path, false, token)); }
+function openToken(token) { return openOther({ token }); }
+function resumeDraft(id) {
+  return afterLeaving(async () => applyOpen(await api("POST", "/draft/resume", { id })));
+}
+
+// Choose first: cancelling the dialog leaves the open file as it is.
+async function pickAndOpen() {
+  const r = await guard(() => api("POST", "/pick"))();   // native dialog: gives the full path
+  if (r && r.path) await openOther({ path: r.path });
+}
+$("pickBtn").onclick = pickAndOpen;
+$("homeOpen").onclick = pickAndOpen;
+$("homeBtn").onclick = () => requestLeave();
+$("draftBarResume").onclick = () => { if (st.drafts[0]) resumeDraft(st.drafts[0].id); };
+$("draftBarDiscard").onclick = guard(async () => {
+  if (st.drafts[0] && await discardDraft(st.drafts[0])) { st.drafts.shift(); renderDraftBar(); }
+});
+$("revealBtn").onclick = guard(async () => { await api("POST", "/reveal", { path: st.savedPath }); });
+
+// PDFs dropped on the window are taken by the window itself; anything else ends up here.
+for (const type of ["dragover", "drop"]) document.addEventListener(type, e => {
+  if (!e.dataTransfer || !e.dataTransfer.types.includes("Files")) return;
+  e.preventDefault();
+  if (type === "drop") say("只能打开 PDF 文件");
+});
+
+// -------------------------------------------------- commands, shortcuts ----
+function editable(el) {
+  return !!el && !el.disabled && !el.readOnly &&
+    (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && ["text", "number"].includes(el.type)));
+}
+function originalValue(el) {
+  if (el.id === "newtext") return st.pending ? st.pending.text : st.sel ? st.sel.text : "";
+  const row = el.closest(".frow");
+  return row ? row._orig : el.defaultValue;
+}
+function selectQuery() { $("findQ").focus(); $("findQ").select(); }
+function command(name) {
+  if (holding || document.querySelector("dialog[open]")) return;
+  if (name === "open") { $(st.doc ? "pickBtn" : "homeOpen").click(); return; }
+  if (!st.doc) return;
+  const f = document.activeElement;
+  if (name === "undo") {
+    if (editable(f) && f.value !== originalValue(f) && document.queryCommandEnabled("undo")) document.execCommand("undo");
+    else $("undoBtn").click();
+  } else if (name === "redo") {
+    if (editable(f)) document.execCommand("redo");
+  } else if (name === "find") {
+    if (st.mode === "find") selectQuery(); else setMode("find").then(selectQuery);
+  } else {
+    const id = { save: "saveBtn", zoomIn: "zoomIn", zoomOut: "zoomOut", zoomReset: "zoomLabel", reveal: "revealBtn" }[name];
+    if (id && !(name === "reveal" && $(id).hidden)) $(id).click();
+  }
+}
+const KEYS = { s: "save", f: "find", "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "zoomReset", z: "undo" };
+document.addEventListener("keydown", e => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || !st.doc) return;
+  let name = KEYS[e.key.toLowerCase()];
+  if (!name) return;
+  if (name === "undo" && e.shiftKey) {
+    if (!editable(document.activeElement)) return;
+    name = "redo";
+  }
+  e.preventDefault();
+  command(name);
+});
+
+// ------------------------------------------------------------ modes ----
+const setMode = guard(async mode => {
+  await dropPending();
+  showMode(mode);
+});
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+function showMode(mode) {
+  st.mode = mode;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.mode === mode));
+  for (const m of ["replace", "add", "sign", "form", "pages", "find"]) $(`pane-${m}`).hidden = m !== st.mode;
+  if (st.mode === "pages") renderThumbs();
+  if (st.mode !== "replace") select(null);
+  st.addPt = st.sigPt = null; st.addCheck = null;
+  $("previews").hidden = true;
+  drawRuns(); renderForm();
+}
+
+function stagePoint(ev) {
+  const r = $("pageImg").getBoundingClientRect();
+  return [(ev.clientX - r.left) / SCALE, (ev.clientY - r.top) / SCALE];
+}
+
+$("stage").addEventListener("click", ev => {
+  if (!st.doc || (st.mode !== "add" && st.mode !== "sign")) return;
+  if (ev.target.classList.contains("item")) return;
+  if (st.page === null) { say("这一页不是原文件里的页，不能在这里加字或签名。先保存，再打开新文件改"); return; }
+  st.selItem = null; renderItem();
+  if (st.mode === "add") {
+    st.addPt = stagePoint(ev); st.addCheck = null;
+    $("addText").disabled = false; $("addSize").disabled = false; $("addText").focus();
+    guard(() => runAddCheck())();
+  } else {
+    st.sigPt = stagePoint(ev);
+    renderSig();
+  }
+  drawRuns();
+});
+
+function drawMarker() {
+  const m = $("marker"), g = $("ghost");
+  m.hidden = g.hidden = true;
+  if (st.mode === "add" && st.addPt) {
+    const c = st.addCheck;
+    if (c && c.text) { g.hidden = false; box(g, c.bbox.map((v, i) => v)); }
+    m.hidden = false;
+    const [x, y] = c ? [c.x, c.y] : st.addPt;
+    Object.assign(m.style, { left: `${x * SCALE}px`, top: `${y * SCALE}px` });
+  } else if (st.mode === "sign" && st.sigPt && st.sig) {
+    const w = +$("sigWidth").value || 120, h = w * st.sig.h / st.sig.w;
+    g.hidden = false; box(g, [st.sigPt[0], st.sigPt[1], st.sigPt[0] + w, st.sigPt[1] + h]);
+  }
+}
+
+// ---------------------------------------------------------- add text ----
+let addTimer = null, addSeq = 0;
+for (const id of ["addText", "addSize"]) $(id).addEventListener("input", () => {
+  clearTimeout(addTimer); st.addCheck = null; renderAdd();
+  const said = saySeq;
+  addTimer = setTimeout(afterHold(() => runAddCheck(said)), 200);
+});
+$("addText").addEventListener("keydown", e => { if (isEnter(e)) $("addBtn").click(); });
+
+function addReq() {
+  const size = parseFloat($("addSize").value);
+  return { doc: st.doc, page: st.page, x: st.addPt[0], y: st.addPt[1], text: $("addText").value,
+           size: size > 0 ? size : null };
+}
+
+async function runAddCheck(said = saySeq) {
+  if (!st.addPt) return;
+  const seq = ++addSeq, req = addReq();
+  try {
+    const c = await api("POST", "/add/check", req);
+    if (seq === addSeq) { st.addCheck = { ...c, text: req.text, size_req: req.size }; if (said === saySeq) say(""); }
+  } catch (e) { if (seq === addSeq) { st.addCheck = null; say(e.message); } }
+  renderAdd(); drawMarker();
+}
+
+const SNAP = { "row+cell": "和同一行、同一格对齐", "row+end": "接在这一行末尾", row: "和同一行对齐", free: "放在点的地方" };
+
+function renderAdd() {
+  const c = st.addCheck;
+  $("addPos").textContent = !st.addPt ? "还没点位置" : !c ? "…" :
+    `${SNAP[c.snapped] || ""}，样子跟 “${c.style.text}” 一样，字号 ${c.size}`;
+  const P = $("addPieces"); P.textContent = "";
+  if (!c || !c.text) { P.textContent = "—"; P.classList.add("muted"); $("addBarLabel").textContent = "—"; }
+  else {
+    P.classList.remove("muted");
+    for (const p of c.pieces) {
+      const el = document.createElement("div");
+      el.className = "piece" + (p.source === "none" ? " bad" : "");
+      el.innerHTML = `<div class="t"></div><div class="f"></div>`;
+      el.querySelector(".t").textContent = p.text;
+      el.querySelector(".f").textContent = `${p.font} · ${SOURCE[p.source] || p.source}` +
+        (p.error ? ` · ${p.error}` : p.source === "none" && p.missing.length ? ` · 缺：${p.missing.join("")}` : "");
+      P.appendChild(el);
+    }
+    $("addBarLabel").textContent = fitLabel(c);
+    $("addBarLabel").className = c.ok && c.fits ? "muted" : "warn";
+  }
+  const req = st.addPt ? addReq() : null;
+  off("addBtn", !(c && c.ok && c.fits && req && c.text === req.text && c.size_req === req.size && c.text.trim()));
+}
+
+$("addBtn").onclick = guard(() => saving(placeText));
+async function placeText() {
+  const r = await api("POST", "/add", addReq());
+  setEdits(r);
+  showPreview(r);
+  ++addSeq; $("addText").value = ""; st.addPt = null; st.addCheck = null;
+  $("addText").disabled = true;
+  await refreshPage();
+}
+
+function showPreview(r) {
+  $("beforeImg").src = "data:image/png;base64," + r.before_png_b64;
+  $("afterImg").src = "data:image/png;base64," + r.after_png_b64;
+  $("previews").hidden = false;
+}
+
+// --------------------------------------------------------- signature ----
+const pad = $("sigpad"), pctx = pad.getContext("2d");
+let drawing = false, drawn = false;
+function padPt(e) { const r = pad.getBoundingClientRect();
+  return [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]; }
+pad.addEventListener("pointerdown", e => { drawing = true; drawn = true; pad.setPointerCapture(e.pointerId);
+  pctx.lineWidth = 5; pctx.lineCap = pctx.lineJoin = "round"; pctx.strokeStyle = "#111";
+  pctx.beginPath(); pctx.moveTo(...padPt(e)); });
+pad.addEventListener("pointermove", e => { if (drawing) { pctx.lineTo(...padPt(e)); pctx.stroke(); } });
+pad.addEventListener("pointerup", () => { drawing = false; });
+$("sigClear").onclick = () => { pctx.clearRect(0, 0, pad.width, pad.height); drawn = false; };
+
+function useSig(r) {
+  if (!r || !r.sig) return;
+  st.sig = r;
+  store("pdfrewrite.sig", r.png_b64);         // this Mac only: reused after the app restarts
+  renderSig(); drawMarker();
+}
+$("sigUseDrawn").onclick = guard(async () => {
+  if (!drawn) throw new Error("先在框里写签名");
+  useSig(await api("POST", "/sig/upload", { data_url: pad.toDataURL("image/png"), remove_white: false }));
+});
+$("sigPick").onclick = guard(async () => {
+  useSig(await api("POST", `/sig/pick?remove_white=${$("sigWhite").checked}`));
+});
+$("sigWidth").addEventListener("input", () => { drawMarker(); });
+
+function renderSig() {
+  $("sigimg").hidden = !st.sig; $("sigNone").hidden = !!st.sig;
+  if (st.sig) $("sigimg").src = "data:image/png;base64," + st.sig.png_b64;
+  off("sigBtn", !(st.sig && st.sigPt));
+}
+
+$("sigBtn").onclick = guard(async () => {
+  const r = await api("POST", "/sig/place", { doc: st.doc, page: st.page, sig: st.sig.sig,
+    x: st.sigPt[0], y: st.sigPt[1], width: +$("sigWidth").value || 120 });
+  setEdits(r); showPreview(r); st.sigPt = null;
+  await refreshPage();
+});
+
+async function restoreSig() {
+  const b64 = load("pdfrewrite.sig");
+  if (!b64) return;
+  try { useSig(await api("POST", "/sig/upload", { data_url: b64, remove_white: false })); } catch (e) {}
+}
+
+// -------------------------------------------------------------- form ----
+function renderForm(focus) {
+  const L = $("formList");
+  if (st.mode !== "form") return;
+  $("formInfo").textContent = !st.doc ? "" : !st.fieldsTotal ?
+    "这个文件没有可以填的框（Word 导出的表格一般没有）。要在表格空白处填字，用「加字」：点格子会自动对齐。" :
+    st.fields.length ? `这一页有 ${st.fields.length} 个可以填的框，整个文件共 ${st.fieldsTotal} 个。改好后点「填入」。` :
+    `这一页没有可以填的框，整个文件共 ${st.fieldsTotal} 个，翻到别的页看看。`;
+  if (L.dataset.key !== `${st.doc}:${st.page}:${st.edits}`) {
+    L.dataset.key = `${st.doc}:${st.page}:${st.edits}`;
+    L.textContent = "";
+    for (const f of st.fields) {
+      const row = document.createElement("div"); row.className = "frow"; row.dataset.name = f.name;
+      const lab = document.createElement("div"); lab.className = "f"; lab.textContent = f.name + (f.readonly ? "（只读）" : "");
+      let inp;
+      if (f.kind === "checkbox" || f.kind === "radio") {
+        inp = document.createElement("input"); inp.type = "checkbox"; inp.checked = !!f.value;
+      } else if (f.kind === "combo" || f.kind === "list") {
+        inp = document.createElement("select");
+        for (const o of ["", ...f.options]) { const op = document.createElement("option"); op.value = op.textContent = o; inp.appendChild(op); }
+        inp.value = f.value || "";
+      } else { inp = document.createElement("input"); inp.type = "text"; inp.value = f.value || ""; inp.spellcheck = false; }
+      inp.disabled = f.readonly;
+      inp.onfocus = () => { st.selField = f.name; drawRuns(); markRow(); };
+      inp.oninput = inp.onchange = () => { renderFormBtn(); fieldWarn(row, f, inp); };
+      row.append(lab, inp);
+      const w = document.createElement("div"); w.className = "warn"; row.appendChild(w);
+      row._f = f; row._inp = inp;
+      row._doc = st.doc; row._page = st.page; row._orig = fieldVal(row);
+      L.appendChild(row);
+    }
+  }
+  markRow(focus);
+  renderFormBtn();
+}
+
+function fieldVal(row) { return row._inp.type === "checkbox" ? row._inp.checked : row._inp.value; }
+function fieldWarn(row, f, inp) {
+  const v = fieldVal(row);
+  row.lastChild.textContent = (typeof v === "string" && f.cjk_fallback && /[^\u0000-ÿ]/.test(v)) ?
+    "这个框自带的字体没有中文，中文会用相近的字体显示" : "";
+}
+function changedRows() {
+  return [...$("formList").children].filter(r => r._f && r._doc === st.doc && fieldVal(r) !== r._orig);
+}
+function renderFormBtn() {
+  const ch = changedRows();
+  off("formBtn", !ch.length);
+  $("formBtn").classList.toggle("primary", true);
+  // Approximate fonts turn the button red: the one place this version can use one.
+  $("formBtn").style.background = ch.some(r => r.lastChild.textContent) ? "var(--bad)" : "";
+  $("formBtn").style.borderColor = $("formBtn").style.background;
+}
+function markRow(focus) {
+  for (const r of $("formList").children) {
+    r.classList.toggle("selected", r.dataset.name === st.selField);
+    if (focus && r.dataset.name === st.selField) r._inp.focus();
+  }
+}
+
+$("formBtn").onclick = guard(() => saving(async () => {
+  let last = null;
+  for (const r of changedRows()) {
+    last = await api("POST", "/fields", { doc: st.doc, page: st.page, name: r._f.name, rect: r._f.rect, value: fieldVal(r) });
+    setEdits(last);
+  }
+  if (last) showPreview(last);
+  await refreshPage();
+}));
+
+// --------------------------------------------------- selected overlay ----
+function renderItem() {
+  const it = st.selItem;
+  $("itemBox").hidden = !it;
+  if (it) $("itemLabel").textContent = { add: "加的字", signature: "签名", field: "填的内容" }[it.kind] + "：" + it.label;
+  off("itemDel", !it);
+}
+$("itemDel").onclick = guard(async () => {
+  const r = await api("POST", "/remove", { doc: st.doc, op: st.selItem.op });
+  setEdits(r); st.selItem = null; $("previews").hidden = true;
+  await refreshPage();
+});
+// ------------------------------------------------------------ pages ----
+function pgTargets() {                 // selected pages, else the one shown on the left
+  return st.pgSel.size ? [...st.pgSel].sort((a, b) => a - b) : [st.pos];
+}
+function insertAt() { return st.pgSel.size ? Math.max(...st.pgSel) + 1 : st.layout.length; }
+
+function renderThumbs() {
+  const T = $("thumbs");
+  T.textContent = ""; T.dataset.key = `${st.doc}:${st.edits}`;
+  if (!st.doc) return;
+  const v = Date.now();
+  st.layout.forEach((sl, i) => {
+    const el = document.createElement("div");
+    el.className = "thumb";
+    el.draggable = true; el.dataset.pos = i;
+    const img = document.createElement("img"); img.alt = ""; img.loading = "lazy"; img.draggable = false;
+    img.src = `/thumb/${st.doc}/${i}.png?dpi=30&v=${v}`;
+    const cap = document.createElement("div"); cap.className = "cap";
+    cap.textContent = `${i + 1} · ${sl.label}` + (sl.rotate ? ` · ${sl.rotate}°` : "");
+    if (sl.edited) { const d = document.createElement("span"); d.className = "dot"; d.textContent = " ●"; d.title = "这一页有修改"; cap.appendChild(d); }
+    el.append(img, cap);
+    el.onclick = ev => {
+      if (ev.shiftKey && st.pgAnchor !== null) {
+        const [a, b] = [Math.min(st.pgAnchor, i), Math.max(st.pgAnchor, i)];
+        st.pgSel = new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k));
+      } else if (ev.metaKey || ev.ctrlKey) {
+        st.pgSel.has(i) ? st.pgSel.delete(i) : st.pgSel.add(i); st.pgAnchor = i;
+      } else {
+        st.pgSel = st.pgSel.size === 1 && st.pgSel.has(i) ? new Set() : new Set([i]); st.pgAnchor = i;
+      }
+      markThumbs();         // not a rebuild: that would swallow the second click of a double click
+    };
+    el.ondblclick = guard(async () => { await dropPending(); await showPage(i); markThumbs(); });
+    el.ondragstart = ev => {
+      if (!st.pgSel.has(i)) { st.pgSel = new Set([i]); st.pgAnchor = i; }
+      ev.dataTransfer.setData("text/plain", "pages"); ev.dataTransfer.effectAllowed = "move";
+    };
+    el.ondragover = ev => { ev.preventDefault(); el.classList.add("over"); };
+    el.ondragleave = () => el.classList.remove("over");
+    el.ondrop = ev => {
+      ev.preventDefault(); el.classList.remove("over");
+      const r = el.getBoundingClientRect();
+      guard(() => movePages(i + (ev.clientX > r.left + r.width / 2 ? 1 : 0)))();
+    };
+    T.appendChild(el);
+  });
+  markThumbs();
+}
+
+function markThumbs() {
+  $("pgInfo").textContent = `共 ${st.layout.length} 页` + (layoutChanged() ? `（原文件 ${st.origPages} 页）` : "") +
+    (st.pgSel.size ? ` · 选中 ${st.pgSel.size} 页` : " · 没选页时，旋转 / 删除作用于左边正在看的这一页");
+  document.querySelectorAll(".thumb").forEach(el => {
+    const i = +el.dataset.pos;
+    el.classList.toggle("sel", st.pgSel.has(i));
+    el.classList.toggle("cur", i === st.pos);
+  });
+}
+
+// Move the selected pages, as a block, in front of position `before` (of the current layout).
+async function movePages(before) {
+  const moving = [...st.pgSel].sort((a, b) => a - b);
+  const rest = st.layout.map((_, i) => i).filter(i => !st.pgSel.has(i));
+  const k = rest.filter(i => i < before).length;
+  const order = [...rest.slice(0, k), ...moving, ...rest.slice(k)];
+  if (order.every((p, i) => p === i)) return;
+  await pageOp("/pages/move", { order }, moving.map((_, j) => k + j));
+}
+
+// Every page operation: drop an unwritten preview first (undo pops the latest op),
+// then follow the page that was on the left to its new position.
+async function pageOp(url, body, newSel) {
+  await dropPending();
+  const cur = st.layout[st.pos];
+  const r = await api("POST", url, { doc: st.doc, ...body });
+  setEdits(r); st.layout = r.layout;
+  st.pgSel = new Set((newSel || []).filter(i => i < st.layout.length));
+  st.pgAnchor = null;
+  let pos = st.layout.findIndex(sl => sl.src === cur.src && sl.page === cur.page && cur.src === "orig");
+  if (pos < 0) pos = Math.min(st.pos, st.layout.length - 1);
+  $("previews").hidden = true;
+  await showPage(pos);
+  return r;
+}
+
+$("rotL").onclick = guard(() => pageOp("/pages/rotate", { positions: pgTargets(), degrees: -90 }, [...st.pgSel]));
+$("rotR").onclick = guard(() => pageOp("/pages/rotate", { positions: pgTargets(), degrees: 90 }, [...st.pgSel]));
+$("pgDel").onclick = guard(async () => {
+  const ps = pgTargets();
+  const edited = ps.filter(p => st.layout[p].edited).length;
+  if (!confirm(`删除 ${ps.length} 页（第 ${ps.map(p => p + 1).join("、")} 页）？` +
+      (edited ? `\n其中 ${edited} 页上有修改，会跟着一起删掉；撤回就都回来。` : ""))) return;
+  await pageOp("/pages/delete", { positions: ps });
+  say(`已删除 ${ps.length} 页${saveHint()}`);
+});
+function stepMove(dir) {
+  const n = st.layout.length, sel = new Set(pgTargets());
+  const arr = [...Array(n).keys()];
+  const idx = [...arr.keys()].filter(i => sel.has(arr[i]));
+  for (const i of dir < 0 ? idx : idx.reverse()) {
+    const j = i + dir;
+    if (j < 0 || j >= n || sel.has(arr[j])) continue;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  if (arr.every((p, i) => p === i)) return;
+  return pageOp("/pages/move", { order: arr }, arr.map((p, i) => sel.has(p) ? i : -1).filter(i => i >= 0));
+}
+$("pgUp").onclick = guard(() => stepMove(-1));
+$("pgDown").onclick = guard(() => stepMove(1));
+$("insBlank").onclick = guard(async () => {
+  const at = insertAt();
+  await pageOp("/pages/insert", { at }, [at]);
+});
+async function insertPdf(at) {
+  const { path } = await api("POST", "/pick");
+  if (!path) return;
+  const ranges = $("insRanges").value.trim() || null;
+  const before = st.layout.length;
+  const r = await pageOp("/pages/insert", { at, path, ranges });
+  const added = st.layout.length - before;
+  st.pgSel = new Set(Array.from({ length: added }, (_, k) => at + k)); markThumbs();
+  say(`已插入 ${path.split("/").pop()} 的 ${added} 页${saveHint()}`);
+}
+$("insPdf").onclick = guard(() => insertPdf(insertAt()));
+$("mergePdf").onclick = guard(() => insertPdf(st.layout.length));
+async function split(ranges) {
+  await dropPending();
+  $("result").hidden = true;
+  let s = null;
+  try { s = await writeFile("/split", { doc: st.doc, ranges }); }   // parts follow a "save as" name
+  finally { if (!s) await recheckSaved(); }
+  if (s) { showSaved(s); st.savedPath = keptIn(s); }
+}
+$("splitBtn").onclick = guard(() => {
+  const r = $("splitRanges").value.trim();
+  if (!r) throw new Error("先填拆分范围，例如 1-3, 4-");
+  return saving(() => split(r));
+});
+$("splitEach").onclick = guard(() => saving(() => split("each")));
+
+// ----------------------------------------------------- find & replace ----
+const STATUS = { too_wide: "放不下", missing_font: "缺字" };
+function findBody() {
+  return { doc: st.doc, query: $("findQ").value, replacement: $("findRep").value, ignore_case: $("findCase").checked };
+}
+function clearFind() {
+  st.find = { hits: [], on: new Set(), cur: null, q: null };
+  renderFind(); drawRuns();
+}
+function findStale() {               // the inputs no longer match the listed hits
+  const q = st.find.q;
+  return !q || JSON.stringify(findBody()) !== q;
+}
+async function runFind() {
+  await dropPending();
+  const body = findBody();
+  if (!st.doc) throw new Error("先打开一个 PDF");
+  if (!body.query) throw new Error("先填要查找的文字");
+  $("findSum").textContent = "正在查找并逐处检查…";
+  let r;
+  try { r = await api("POST", "/find", body); }
+  catch (e) { $("findSum").textContent = ""; throw e; }
+  st.find = { hits: r.hits, on: new Set(r.hits.map((h, i) => h.status === "ok" ? i : -1).filter(i => i >= 0)),
+              cur: null, q: JSON.stringify(body), truncated: r.truncated };
+  $("previews").hidden = true;
+  renderFind(); drawRuns();
+}
+function hitText(h) {
+  const [b, m, a] = h.context, rep = $("findRep").value;
+  const el = document.createElement("span"); el.className = "ctx";
+  const d = document.createElement("del"), i = document.createElement("ins");
+  d.textContent = m; i.textContent = rep;
+  el.append(b, d, i, a);
+  return el;
+}
+function renderFind() {
+  const F = st.find, L = $("hitList");
+  L.textContent = "";
+  if (!F.q) { $("findSum").textContent = ""; renderFindBtns(); return; }
+  const n = F.hits.length, ok = F.hits.filter(h => h.status === "ok").length;
+  const wide = F.hits.filter(h => h.status === "too_wide").length, miss = F.hits.filter(h => h.status === "missing_font").length;
+  $("findSum").textContent = !n ? "没找到" : `共 ${n} 处，${ok} 处可以替换` +
+    (wide ? `，${wide} 处放不下` : "") + (miss ? `，${miss} 处缺字` : "") +
+    (F.truncated ? "（太多了，只列出前 500 处）" : "");
+  F.hits.forEach((h, i) => {
+    const row = document.createElement("div");
+    row.className = "hrow" + (F.cur === i ? " sel" : "");
+    const cb = document.createElement("input"); cb.type = "checkbox";
+    cb.checked = F.on.has(i); cb.disabled = h.status !== "ok";
+    cb.onclick = ev => { ev.stopPropagation(); cb.checked ? F.on.add(i) : F.on.delete(i); renderFindBtns(); };
+    const pg = document.createElement("span"); pg.className = "pg"; pg.textContent = `第 ${h.pos + 1} 页`;
+    const ctx = hitText(h);
+    if (h.status !== "ok") {
+      const why = document.createElement("span"); why.className = "why";
+      why.textContent = h.status === "too_wide"
+        ? "放不下，换完太宽"
+        : h.errors && h.errors.length ? "这里的字体认不准，改不了"
+        : `缺字：${h.missing.join(" ") || "?"}（这台电脑和文件里都没有这个字的字体）`;
+      ctx.appendChild(why);
+    } else if (h.same_run > 1) {
+      const why = document.createElement("span");
+      why.className = h.together_fits ? "hint" : "why";
+      why.textContent = h.together_fits ? `这一格有 ${h.same_run} 处，一起换也放得下`
+        : `这一格有 ${h.same_run} 处，单独换放得下，全勾上一起换就放不下（会整格跳过），只勾其中一部分`;
+      ctx.appendChild(why);
+    }
+    row.append(cb, pg, ctx);
+    row.onclick = guard(() => showHit(i));
+    L.appendChild(row);
+  });
+  renderFindBtns();
+}
+function renderFindBtns() {
+  const F = st.find, live = !!F.q && !findStale();
+  $("findApply").textContent = `替换勾选的 ${F.on.size} 处`;
+  off("findApply", !st.doc || !live || !F.on.size);
+  off("findAll", !F.hits.length); off("findNone", !F.hits.length);
+  off("findBtn", !st.doc);
+}
+function drawHits() {
+  const F = st.find;
+  F.hits.forEach((h, i) => {
+    if (h.page !== st.page) return;
+    const el = document.createElement("div");
+    el.className = "hit" + (h.status !== "ok" ? " bad" : "") + (F.cur === i ? " sel" : "");
+    box(el, h.rect); el.title = h.context.join("");
+    el.onclick = guard(async ev => { ev.stopPropagation(); await showHit(i); });
+    $("stage").appendChild(el);
+  });
+}
+async function showHit(i) {
+  const F = st.find, h = F.hits[i];
+  F.cur = i;
+  if (st.pos !== h.pos) await showPage(h.pos); else drawRuns();
+  renderFind();
+  const row = $("hitList").children[i];
+  if (row) row.scrollIntoView({ block: "nearest" });
+  $("previews").hidden = true;
+  if (h.status !== "ok" || findStale()) return;
+  const r = await api("POST", "/find/preview", { ...findBody(), page: h.page, bbox: h.bbox, start: h.start, end: h.end });
+  if (st.find.cur !== i) return;
+  $("beforeImg").src = "data:image/png;base64," + r.before_png_b64;
+  $("afterImg").src = "data:image/png;base64," + r.after_png_b64;
+  $("previews").hidden = false;
+}
+$("findBtn").onclick = guard(runFind);
+$("findQ").addEventListener("keydown", e => { if (isEnter(e)) $("findBtn").click(); });
+$("findRep").addEventListener("keydown", e => { if (isEnter(e)) $("findBtn").click(); });
+for (const id of ["findQ", "findRep", "findCase"]) $(id).addEventListener("input", () => {
+  if (st.find.q) $("findSum").textContent = "查找或替换的文字改了，点「查找全部」重新检查";
+  renderFindBtns();
+});
+$("findAll").onclick = guard(async () => {
+  st.find.on = new Set(st.find.hits.map((h, i) => h.status === "ok" ? i : -1).filter(i => i >= 0)); renderFind();
+});
+$("findNone").onclick = guard(async () => { st.find.on = new Set(); renderFind(); });
+$("findApply").onclick = guard(async () => {
+  await dropPending();
+  const F = st.find, chosen = [...F.on].sort((a, b) => a - b).map(i => F.hits[i]);
+  const r = await api("POST", "/find/replace", { ...findBody(),
+    hits: chosen.map(h => ({ page: h.page, bbox: h.bbox, start: h.start, end: h.end })) });
+  setEdits(r);
+  $("previews").hidden = true;
+  await runFind();                         // what is left, with fresh checks
+  await refreshPage();
+  if (!st.find.hits.length) $("findSum").textContent = "找到的都换好了";
+  const why = [...new Set(r.skipped.map(x => x.reason))];
+  say(`已替换 ${r.applied} 处（${r.cells} 格）` + (r.skipped.length ? `，跳过 ${r.skipped.length} 处：${why.join("；")}` : "") +
+      saveHint());
+});
+
+$("saveBtn").onclick = guard(() => saving(saveAll));
+restoreSig();
+pgButtons();
+
+function showHealth(h) {
+  $("version").textContent = `v${h.version}`;
+  $("bannerText").textContent = `这台电脑没装 Microsoft Office，缺少 ${h.fonts_missing.join("、")} 等字体，` +
+    "改字时只能用文件里已经有的字，别的字写不了。在 App Store 免费装一个 Microsoft Word（装好就行，不用登录或订阅），再点「重新检测」。";
+  $("banner").hidden = !h.fonts_missing.length;
+}
+async function health() {
+  try { showHealth(await api("GET", "/health")); } catch (e) { say(e.message); }
+}
+$("rescanBtn").onclick = guard(async () => {
+  const h = await api("POST", "/fonts/rescan");
+  showHealth(h);
+  if (h.fonts_missing.length) say(`还缺 ${h.fonts_missing.join("、")}。Word 装完了吗？装完再点一次。`);
+  else if (st.path) await openDoc(st.path);     // refresh the missing-font count; edits are kept
+});
+health();
+
+// ?open=<token> wins; otherwise the file the server still has open (the page was loaded again);
+// otherwise the home page. ?path=… is ignored: any link can carry one. The token works once, so
+// drop it from the address bar.
+const ticket = new URLSearchParams(location.search).get("open");
+if (location.search) history.replaceState(null, "", location.pathname);
+async function start() {
+  try {
+    if (ticket) await guard(() => openDoc(null, false, ticket))();
+    else await guard(async () => {
+      const { current } = await api("GET", "/home");
+      if (current) await openDoc(current.path);
+    })();
+    if (!st.doc) await showHome();
+  } finally {
+    window.PDFApp = { command, openToken, requestLeave };
+    post({ type: "ready" });
+  }
+}
+start();
+</script>
+</body>
+</html>
